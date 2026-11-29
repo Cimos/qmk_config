@@ -52,8 +52,8 @@ and remembered across power cycles:
   screens. Each key press is sent as a UART frame of its key code (start bit, 8 data bits
   LSB first, stop bit); the line sits high when idle.
 
-Changing layer or Caps Lock shows a one-second label rotated +90 in an inverted strip on the
-outer edge of each screen (BASE, LOWER, RAISE, ADJ, CAP+, CAP-). The `lib/` animation files have no QMK
+Changing layer or Caps Lock shows a one-second label rotated +90 in an inverted strip at the
+physical bottom of each screen (BASE, LOWER, RAISE, ADJ, CAP+, CAP-). The `lib/` animation files have no QMK
 dependencies, so they can be built and previewed on a PC.
 
 ## Layer colours

@@ -146,8 +146,8 @@ static bool once_per_second(void){
 
 // Popup: when the layer or Caps Lock changes, both screens show it for a
 // second as a vertical label (rotated +90, reading top to bottom) in an
-// inverted strip on the outer edge: left edge of the left screen, right edge
-// of the right screen.
+// inverted strip at the base of each screen (x = 0, which is the physical
+// bottom on both halves since the screens are mounted sideways).
 #define POPUP_MS     1000
 #define POPUP_STRIP  10  // strip width in pixels
 #define POPUP_PITCH  6   // pixels per character along the strip
@@ -170,7 +170,7 @@ static uint8_t popup_glyph(char ch, uint8_t col) {
 }
 
 static void draw_vertical_label(const char *text) {
-    uint8_t x0  = is_keyboard_left() ? 0 : 128 - POPUP_STRIP;
+    uint8_t x0  = 0;  // x = 0 is the physical bottom of both screens
     uint8_t len = strlen(text);
     uint8_t y0  = (32 - (len * POPUP_PITCH - 1)) / 2;
 
