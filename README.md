@@ -59,3 +59,9 @@ dependencies, so they can be built and previewed on a PC.
 
 On any layer above BASE the keys light in the layer's colour (LOWR blue, RAIS green,
 ADJ red) and keys with nothing on that layer go dark.
+
+## RGB effect
+
+`rgb_matrix_kb.inc` adds PCB_TRACE (mode 44 in this build): a signal pulse with a white head
+and a fading tail snakes through the key rows across both halves, in the current colour.
+Set it with `tools/via.py effect 44`, or pick another effect in VIA.
