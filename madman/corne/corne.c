@@ -24,6 +24,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #    include "raw_hid.h"
 #endif
 #include "lib/pcbroute.h"
+#include "lib/etch.h"
+#include "lib/scope.h"
 
 typedef union {
     bool oled_enable;
@@ -53,29 +55,38 @@ void oled_sync(uint8_t in_buflen, const void* in_data, uint8_t out_buflen, void*
     memcpy(&g_mad_corne_oled_sync, in_data, sizeof(mad_corne_oled_sync_t));
 }
 
-// PCB animation sync: the USB half owns the board and sends its seed and
-// tick count every frame. The router is deterministic, so the other half
-// replays the same ticks and both screens show one 256px-wide board.
-typedef struct {
+// Screen designs. The USB half runs the show and sends the other half a
+// small sync message every frame: which design, its seed and tick count, and
+// (for the scope) the other screen's 128 columns of trace. PCB and etch are
+// deterministic from seed and tick, so the other half redraws them itself and
+// both screens show one 256px-wide picture.
+enum { SCENE_PCB, SCENE_ETCH, SCENE_SCOPE, SCENE_COUNT };
+
+typedef struct __attribute__((packed)) {
+    uint8_t  scene;
     uint32_t seed;
     uint32_t tick;
-} pcb_sync_t;
+    uint8_t  wave[16];
+} scene_sync_t;
 
-static pcb_sync_t pcb_remote;
-static uint8_t    pcb_key_budget = 0;  // ticks earned by key presses (USB half)
-static bool       pcb_remote_valid = false;
+static scene_sync_t scene_remote;
+static bool         scene_remote_valid = false;
+static uint8_t      scene_chosen       = SCENE_PCB;  // USB half: selected design
+static uint8_t      scene_shown        = SCENE_PCB;  // design on screen now
+static uint8_t      pcb_key_budget     = 0;          // ticks earned by key presses
 
-void pcb_sync(uint8_t in_buflen, const void* in_data, uint8_t out_buflen, void* out_data) {
-    if (in_buflen == sizeof(pcb_sync_t)) {
-        memcpy(&pcb_remote, in_data, sizeof(pcb_sync_t));
-        pcb_remote_valid = true;
+void scene_sync(uint8_t in_buflen, const void* in_data, uint8_t out_buflen, void* out_data) {
+    if (in_buflen == sizeof(scene_sync_t)) {
+        memcpy(&scene_remote, in_data, sizeof(scene_sync_t));
+        scene_remote_valid = true;
     }
 }
 
 void keyboard_post_init_user(void) {
 
     transaction_register_rpc(KEYBOARD_OLED_SYNC, oled_sync);
-    transaction_register_rpc(KEYBOARD_PCB_SYNC, pcb_sync);
+    transaction_register_rpc(KEYBOARD_PCB_SYNC, scene_sync);
+    scene_chosen = eeconfig_read_kb() % SCENE_COUNT;
 
 
 #ifdef CONSOLE_ENABLE
@@ -170,60 +181,125 @@ static void render_popup(void) {
     }
 }
 
-// Both halves: one random PCB auto-router board 256px wide, split across the
-// two screens (left half shows x 0-127, right half x 128-255).
-#define PCB_WIDTH   256
-#define PCB_TICK_MS 40        // full speed, while typing
-#define PCB_IDLE_TICK_MS 200  // slow constant pace when idle
-#define PCB_STEPS   2
-#define PCB_CATCHUP 64  // most ticks the other half replays per frame
+// One 256px-wide picture split across the two screens (left x 0-127, right
+// x 128-255). Designs: PCB auto-router, etch reveal, scope trace.
+#define PCB_WIDTH        256
+#define SCENE_TICK_MS    40   // frame tick; full routing speed while typing
+#define PCB_IDLE_TICK_MS 200  // slow constant routing pace when idle
+#define PCB_STEPS        2
+#define PCB_CATCHUP      64   // most ticks the other half replays per frame
 
-static void render_pcb(void) {
+static uint32_t next_seed(uint32_t seed) {
+    seed = (seed * 1664525u + 1013904223u) ^ timer_read32();
+    return seed ? seed : 1;
+}
+
+static void render_scene(void) {
+    static uint8_t  cur     = 0xFF;
     static bool     started = false;
-    static uint32_t seed    = 0;
+    static uint32_t seed    = 1;
     static uint32_t tick    = 0;
     static uint32_t last    = 0;
+    static uint8_t  scope_screen[512];
 
-    if (is_keyboard_master()) {
-        if (!started || pcb_done()) {
-            seed = (seed * 1664525u + 1013904223u) ^ timer_read32();
-            if (seed == 0) seed = 1;
-            pcb_init(PCB_WIDTH, seed);
-            tick    = 0;
-            started = true;
-        }
-        // Routing creeps along slowly on its own and runs at full speed while
-        // there are key presses banked; pauses, wipe and banner run on time.
-        bool due = timer_elapsed32(last) >= PCB_TICK_MS;
-        if (due && pcb_is_routing() && !pcb_key_budget) {
-            due = timer_elapsed32(last) >= PCB_IDLE_TICK_MS;
+    bool master = is_keyboard_master();
+    if (!master && !scene_remote_valid) return;
+
+    uint8_t want = master ? scene_chosen : scene_remote.scene;
+    if (want >= SCENE_COUNT) want = SCENE_PCB;
+    if (want != cur) {
+        cur     = want;
+        started = false;
+        tick    = 0;
+    }
+    scene_shown = cur;
+
+    if (master) {
+        bool due = timer_elapsed32(last) >= SCENE_TICK_MS;
+        switch (cur) {
+            case SCENE_PCB:
+                if (!started || pcb_done()) {
+                    seed = next_seed(seed);
+                    pcb_init(PCB_WIDTH, seed);
+                    tick    = 0;
+                    started = true;
+                }
+                // Routing creeps along on its own and runs at full speed while
+                // key presses are banked; pause, wipe and banner run on time.
+                if (due && pcb_is_routing() && !pcb_key_budget) {
+                    due = timer_elapsed32(last) >= PCB_IDLE_TICK_MS;
+                }
+                if (due) {
+                    if (pcb_is_routing() && pcb_key_budget) pcb_key_budget--;
+                    pcb_tick(PCB_STEPS);
+                    tick++;
+                }
+                break;
+            case SCENE_ETCH:
+                if (!started || tick >= ETCH_TICKS) {
+                    seed = next_seed(seed);
+                    etch_init(seed);
+                    tick    = 0;
+                    started = true;
+                    etch_frame(tick);
+                }
+                if (due) etch_frame(++tick);
+                break;
+            case SCENE_SCOPE:
+                if (due) scope_tick();
+                break;
         }
         if (due) {
-            last = timer_read32();
-            if (pcb_is_routing() && pcb_key_budget) pcb_key_budget--;
-            pcb_tick(PCB_STEPS);
-            tick++;
-            pcb_sync_t msg = {.seed = seed, .tick = tick};
+            last             = timer_read32();
+            scene_sync_t msg = {.scene = cur, .seed = seed, .tick = tick};
+            if (cur == SCENE_SCOPE) scope_get_half(is_keyboard_left() ? 1 : 0, msg.wave);
             transaction_rpc_send(KEYBOARD_PCB_SYNC, sizeof(msg), &msg);
         }
-    } else if (pcb_remote_valid) {
-        // New board, or we got ahead somehow: start over from the master's seed
-        if (!started || pcb_remote.seed != seed || pcb_remote.tick < tick) {
-            seed = pcb_remote.seed;
-            pcb_init(PCB_WIDTH, seed);
-            tick    = 0;
-            started = true;
-        }
-        for (uint8_t n = 0; tick < pcb_remote.tick && n < PCB_CATCHUP; n++) {
-            pcb_tick(PCB_STEPS);
-            tick++;
+    } else {
+        switch (cur) {
+            case SCENE_PCB:
+                // New board, or we got ahead somehow: start over from the seed
+                if (!started || scene_remote.seed != seed || scene_remote.tick < tick) {
+                    seed = scene_remote.seed;
+                    pcb_init(PCB_WIDTH, seed);
+                    tick    = 0;
+                    started = true;
+                }
+                for (uint8_t n = 0; tick < scene_remote.tick && n < PCB_CATCHUP; n++) {
+                    pcb_tick(PCB_STEPS);
+                    tick++;
+                }
+                break;
+            case SCENE_ETCH:
+                if (!started || scene_remote.seed != seed) {
+                    seed = scene_remote.seed;
+                    etch_init(seed);
+                    started = true;
+                    tick    = UINT32_MAX;
+                }
+                if (scene_remote.tick != tick) {
+                    tick = scene_remote.tick;
+                    etch_frame(tick);
+                }
+                break;
+            case SCENE_SCOPE:
+                break;
         }
     }
 
     uint16_t x0 = is_keyboard_left() ? 0 : 128;
+    if (cur == SCENE_SCOPE) {
+        uint8_t bits[16];
+        if (master) scope_get_half(is_keyboard_left() ? 0 : 1, bits);
+        else memcpy(bits, scene_remote.wave, sizeof bits);
+        scope_draw(bits, scope_screen);
+    }
     for (uint8_t page = 0; page < PCB_PAGES; page++) {
+        const uint8_t *row = cur == SCENE_SCOPE ? &scope_screen[page * 128]
+                           : cur == SCENE_ETCH  ? etch_page(page, x0)
+                                                : pcb_page(page, x0);
         oled_set_cursor(0, page);
-        oled_write_raw((const char *)pcb_page(page, x0), 128);
+        oled_write_raw((const char *)row, 128);
     }
     render_popup();
 }
@@ -245,7 +321,7 @@ bool oled_task_kb(void) {
             oled_on();
         }
 
-        render_pcb();
+        render_scene();
     } else {
         oled_clear();
     }
@@ -255,9 +331,19 @@ bool oled_task_kb(void) {
 
 
 bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
-    // Type to route: each key press lays the next bit of trace
-    if (record->event.pressed && pcb_key_budget < 40) {
-        pcb_key_budget += 2;
+    // QK_KB_0 cycles the screen design (PCB, etch, scope); remembered in EEPROM
+    if (keycode == QK_KB_0) {
+        if (record->event.pressed) {
+            scene_chosen = (scene_chosen + 1) % SCENE_COUNT;
+            eeconfig_update_kb(scene_chosen);
+        }
+        return false;
+    }
+    if (record->event.pressed) {
+        // Type to route: each key press lays the next bit of trace
+        if (pcb_key_budget < 40) pcb_key_budget += 2;
+        // Scope: each key press goes out as a UART frame of its key code
+        scope_key(keycode & 0xFF);
     }
     return process_record_user(keycode, record);
 }
@@ -303,7 +389,7 @@ bool rgb_matrix_indicators_advanced_kb(uint8_t led_min, uint8_t led_max) {
     }
 
     // All LEDs flash white with the DRONE DADDY banner
-    if (pcb_banner_lit()) {
+    if (scene_shown == SCENE_PCB && pcb_banner_lit()) {
         uint8_t v = rgb_matrix_get_val();
         for (uint8_t i = led_min; i < led_max; i++) rgb_matrix_set_color(i, v, v, v);
         return true;

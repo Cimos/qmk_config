@@ -1,6 +1,6 @@
 # VIA backup/restore and bootloader tool for the MadMan Corne.
 # Needs: pip install hidapi. Run on the PC the keyboard is plugged into.
-#   python via.py backup FILE | restore FILE | show | bootloader | effect N
+#   python via.py backup FILE | restore FILE | show | bootloader | effect N | setkey L R C KC
 import sys, json, time, hid
 VID, PID = 0x4653, 0x0002
 def open_dev():
@@ -66,6 +66,12 @@ elif op == 'bootloader':
     try: cmd(h, [0x0B, ord('B'), ord('L')])
     except SystemExit: pass
     print("bootloader requested (firmware older than 2026-11 ignores this)")
+elif op == 'setkey':
+    # setkey LAYER ROW COL KEYCODE  (keycode in hex, e.g. 7E00 = QK_KB_0, cycle screen design)
+    l, r, c, kc = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5], 16)
+    cmd(h, [0x05, l, r, c, kc >> 8, kc & 0xFF])
+    got = cmd(h, [0x04, l, r, c])
+    print(f"layer {l} row {r} col {c} = {int.from_bytes(got[4:6], 'big'):#06x}")
 elif op == 'effect':
     # Set the RGB matrix effect by mode number and save it (44 = PCB_TRACE)
     cmd(h, [0x07, 3, 2, int(sys.argv[2])]); cmd(h, [0x09, 3])

@@ -1,4 +1,6 @@
 SRC += lib/pcbroute.c
+SRC += lib/etch.c
+SRC += lib/scope.c
 
 LTO_ENABLE 			= yes
 SWAP_HANDS_ENABLE 	= yes

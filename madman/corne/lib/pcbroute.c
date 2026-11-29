@@ -213,3 +213,10 @@ bool pcb_banner_lit(void) {
 }
 
 const uint8_t *pcb_page(uint8_t page, uint16_t x0) { return &fb[page * PCB_MAX_W + x0]; }
+
+void pcb_generate_full(uint16_t width, uint32_t seed) {
+    pcb_init(width, seed);
+    for (uint16_t guard = 0; phase != WIPE && guard < 20000; guard++) {
+        pcb_tick(255);
+    }
+}

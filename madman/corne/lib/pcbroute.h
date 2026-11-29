@@ -19,5 +19,8 @@ bool           pcb_done(void);
 bool           pcb_is_routing(void);
 // True on ticks where the DRONE DADDY banner is lit.
 bool           pcb_banner_lit(void);
+// Route a complete board straight away (no animation) and leave it in the
+// frame buffer; used as the copper pattern for the etch scene.
+void           pcb_generate_full(uint16_t width, uint32_t seed);
 // Start of the 128-byte run for page `page` beginning at column `x0`.
 const uint8_t *pcb_page(uint8_t page, uint16_t x0);

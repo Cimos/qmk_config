@@ -38,22 +38,22 @@ a backup afterwards (`tools/via.py restore <backup.json>`).
 
 ## Screens
 
-Both halves show a random PCB auto-router: nets route themselves between pads and vias
-with 45-degree corners across the whole screen, and the board is wiped when it is full.
-The two screens show one 256px-wide board: the USB half sends its seed and tick count
-to the other half every frame, and because the router is deterministic both halves draw
-the same board, each showing its own half. After each wipe, DRONE (left) and DADDY (right)
-flash four times before the next board starts, and every key LED flashes white with them.
-Traces route slowly on their own and speed up while you type (each key press banks two
-full-speed ticks); the pause, wipe and
-banner run on their own. Changing layer or Caps Lock shows a one-second popup.
+The two screens show one 256x32 picture, left screen x 0-127, right x 128-255. The USB half
+runs it and sends the other half a sync message every frame (design, seed, tick, and for the
+scope the other screen's trace). Three designs, cycled with ADJUST + top-left key (`QK_KB_0`)
+and remembered across power cycles:
 
-## RGB effect
+- **PCB** (`lib/pcbroute.c`): nets route themselves between pads and vias with 45-degree
+  corners, slowly on their own and faster while you type. When the board is full it wipes,
+  then DRONE (left) and DADDY (right) flash four times with every key LED flashing white.
+- **Etch** (`lib/etch.c`): a routed board starts as solid copper and etches away, copper
+  furthest from the traces first, fizzing at the edge, leaving the traces and pads.
+- **Scope** (`lib/scope.c`): a logic-analyser trace scrolls right to left across both
+  screens. Each key press is sent as a UART frame of its key code (start bit, 8 data bits
+  LSB first, stop bit); the line sits high when idle.
 
-`rgb_matrix_kb.inc` adds PCB_TRACE (mode 44 in this build): a signal pulse with a white head
-and a fading tail snakes through the key rows across both halves, in the current colour.
-Set it with `tools/via.py effect 44`, or pick another effect in VIA.
-`lib/pcbroute.c` has no QMK dependencies, so it can be built and previewed on a PC.
+Changing layer or Caps Lock shows a one-second popup. The `lib/` animation files have no QMK
+dependencies, so they can be built and previewed on a PC.
 
 ## Layer colours
 
