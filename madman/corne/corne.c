@@ -145,37 +145,73 @@ static bool once_per_second(void){
 }
 
 // Popup: when the layer or Caps Lock changes, both screens show it for a
-// second in an inverted box over the animation.
-#define POPUP_MS 1000
+// second as a vertical label (rotated +90, reading top to bottom) in an
+// inverted strip on the outer edge: left edge of the left screen, right edge
+// of the right screen.
+#define POPUP_MS     1000
+#define POPUP_STRIP  10  // strip width in pixels
+#define POPUP_PITCH  6   // pixels per character along the strip
+
+// 5x7 glyphs, column bytes with bit 0 at the top of the letter
+static uint8_t popup_glyph(char ch, uint8_t col) {
+    static const struct { char c; uint8_t g[5]; } font[] = {
+        {'A', {0x7E, 0x11, 0x11, 0x11, 0x7E}}, {'B', {0x7F, 0x49, 0x49, 0x49, 0x36}},
+        {'C', {0x3E, 0x41, 0x41, 0x41, 0x22}}, {'D', {0x7F, 0x41, 0x41, 0x22, 0x1C}},
+        {'E', {0x7F, 0x49, 0x49, 0x49, 0x41}}, {'I', {0x00, 0x41, 0x7F, 0x41, 0x00}},
+        {'J', {0x20, 0x40, 0x41, 0x3F, 0x01}}, {'L', {0x7F, 0x40, 0x40, 0x40, 0x40}},
+        {'O', {0x3E, 0x41, 0x41, 0x41, 0x3E}}, {'P', {0x7F, 0x09, 0x09, 0x09, 0x06}},
+        {'R', {0x7F, 0x09, 0x19, 0x29, 0x46}}, {'S', {0x46, 0x49, 0x49, 0x49, 0x31}},
+        {'W', {0x3F, 0x40, 0x38, 0x40, 0x3F}}, {'+', {0x08, 0x08, 0x3E, 0x08, 0x08}},
+        {'-', {0x08, 0x08, 0x08, 0x08, 0x08}},
+    };
+    for (uint8_t i = 0; i < ARRAY_SIZE(font); i++)
+        if (font[i].c == ch) return font[i].g[col];
+    return 0;
+}
+
+static void draw_vertical_label(const char *text) {
+    uint8_t x0  = is_keyboard_left() ? 0 : 128 - POPUP_STRIP;
+    uint8_t len = strlen(text);
+    uint8_t y0  = (32 - (len * POPUP_PITCH - 1)) / 2;
+
+    for (uint8_t x = x0; x < x0 + POPUP_STRIP; x++)
+        for (uint8_t y = 0; y < 32; y++) oled_write_pixel(x, y, true);
+
+    // Rotated +90: a glyph pixel at (col, row) lands at
+    // x = right side of the strip minus row, y = along the strip plus col.
+    for (uint8_t i = 0; i < len; i++)
+        for (uint8_t col = 0; col < 5; col++) {
+            uint8_t bits = popup_glyph(text[i], col);
+            for (uint8_t row = 0; row < 7; row++)
+                if (bits >> row & 1)
+                    oled_write_pixel(x0 + POPUP_STRIP - 2 - row, y0 + i * POPUP_PITCH + col, false);
+        }
+}
 
 static void render_popup(void) {
-    static uint8_t  last_layer = 0;
-    static bool     last_caps  = false;
-    static uint32_t shown_at   = 0;
-    static bool     showing    = false;
-    static const char *text    = NULL;
+    static uint8_t     last_layer = 0;
+    static bool        last_caps  = false;
+    static uint32_t    shown_at   = 0;
+    static bool        showing    = false;
+    static const char *text       = NULL;
 
     uint8_t layer = get_highest_layer(layer_state);
     bool    caps  = host_keyboard_led_state().caps_lock;
     if (layer != last_layer) {
-        static const char *const names[] = {" BASE ", " LOWER ", " RAISE ", " ADJUST "};
-        text    = layer < 4 ? names[layer] : " LAYER ";
-        showing = true;
+        static const char *const names[] = {"BASE", "LOWER", "RAISE", "ADJ"};
+        text     = layer < ARRAY_SIZE(names) ? names[layer] : "L";
+        showing  = true;
         shown_at = timer_read32();
     } else if (caps != last_caps) {
-        text    = caps ? " CAPS ON " : " CAPS OFF ";
-        showing = true;
+        text     = caps ? "CAP+" : "CAP-";
+        showing  = true;
         shown_at = timer_read32();
     }
     last_layer = layer;
     last_caps  = caps;
 
     if (showing && timer_elapsed32(shown_at) < POPUP_MS) {
-        uint8_t len = strlen(text);
-        oled_set_cursor((21 - len) / 2, 1);
-        oled_write(text, true);
-        oled_set_cursor((21 - len) / 2, 2);
-        for (uint8_t i = 0; i < len; i++) oled_write_char(' ', true);
+        draw_vertical_label(text);
     } else {
         showing = false;
     }
